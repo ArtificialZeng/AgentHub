@@ -1,0 +1,21 @@
+node_modules
+dist/
+.worktrees/
+.DS_Store
+*.log
+*.apk
+*.aab
+*.ipa
+*.keystore
+*.jks
+local.properties
+.gradle/
+.kotlin/
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+# never commit pairing codes, tokens or local data
+pairing-uri.txt
+config.json
+*.sqlite*
