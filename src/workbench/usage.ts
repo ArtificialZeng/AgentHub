@@ -18,8 +18,9 @@ const up = rawDb.prepare(`insert into wb_usage (day, agent, model, inp, outp, cr
 export class Usage {
   private router: Router; private busy = false; private scanned = 0;
   constructor(router: Router) { this.router = router; }
-  start() {
+  start(records = true) {
     bus.on('usage', (u: any) => { this.add(Date.now(), u.agent, u.model, { inp: Number(u.input) || 0, outp: Number(u.output) || 0, cr: Number(u.cacheRead) || 0, cw: Number(u.cacheWrite) || 0 }, 1); });
+    if (!records) return;
     setTimeout(() => this.scan(), 45000).unref();
     setInterval(() => this.scan(), 10 * 60000).unref();
   }

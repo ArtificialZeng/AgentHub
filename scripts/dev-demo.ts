@@ -57,6 +57,8 @@ export function act(agent: string, text: string, cwd?: string): { think: string;
 }
 
 export async function seedWorkbench(wb: Workbench) {
+  // terminals start a plain shell with a neutral prompt
+  const shell = path.join(DATA_DIR, 'demo-shell'); fs.writeFileSync(shell, "#!/bin/bash\nexport PS1='\\W $ ' BASH_SILENCE_DEPRECATION_WARNING=1\nexec /bin/bash --noprofile --norc\n", { mode: 0o755 }); process.env.SHELL = shell;
   const dir = path.join(DATA_DIR, 'demo', 'shop');
   const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, stdio: 'ignore' });
   if (!fs.existsSync(dir)) {

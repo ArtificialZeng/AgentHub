@@ -28,7 +28,7 @@ export function startServer(cfg: Config, router: Router, gateway: Gateway, relay
     res.end(JSON.stringify(body));
   };
   const readBody = (req: http.IncomingMessage) => new Promise<any>((resolve, reject) => {
-    let s = ''; req.on('data', (c) => { s += c; if (s.length > 1e6) req.destroy(); });
+    let s = ''; req.setEncoding('utf8'); req.on('data', (c) => { s += c; if (s.length > 1e6) req.destroy(); });
     req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { reject(e); } });
   });
 
@@ -38,7 +38,7 @@ export function startServer(cfg: Config, router: Router, gateway: Gateway, relay
       if (!url.pathname.startsWith('/api/')) {
         const f = path.join(WEB, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^(\.\.[/\\])+/, ''));
         if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end('not found'); return; }
-        res.writeHead(200, { 'content-type': MIME[path.extname(f)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+        res.writeHead(200, { 'content-type': MIME[path.extname(f)] ?? 'application/octet-stream', 'cache-control': 'no-cache', 'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
         fs.createReadStream(f).pipe(res); return;
       }
       if (!tokenOk(req, url)) return json(res, 401, { error: 'unauthorized' });

@@ -4,49 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AgentHub</title>
-  <meta name="theme-color" content="#0f1115">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand">AgentHub</div>
-    <div id="gateway" class="chip" title="手机聊天入口"></div>
-    <a href="pair.html" class="chip" title="安卓 App「与AI对话」扫码配对" style="text-decoration:none;color:inherit">📱 手机配对</a>
-    <input id="search" type="search" placeholder="搜索全部 agent 的对话…" autocomplete="off">
-  </header>
-
-  <main id="columns" class="columns" aria-live="polite"></main>
-
-  <section id="searchResults" class="search-results" hidden></section>
-
-  <footer class="composer">
-    <div id="dispatch" class="dispatch"></div>
-    <form id="globalForm">
-      <textarea id="globalInput" rows="2" placeholder="@codex @ds 让两个一起做…（不加 @ 发给主节点）  ⌘/Ctrl+Enter 发送"></textarea>
-      <button type="submit">发送</button>
-    </form>
-  </footer>
-
-  <template id="colTpl">
-    <section class="col">
-      <div class="col-head">
-        <span class="dot"></span>
-        <span class="name"></span>
-        <span class="state"></span>
-        <button class="new" title="下一条消息开新线程">＋新线程</button>
-      </div>
-      <div class="col-sub">
-        <select class="threads" title="切换线程"></select>
-        <span class="via"></span>
-      </div>
-      <div class="msgs"></div>
-      <form class="col-form">
-        <textarea rows="2" placeholder="发给这个 agent… ⌘/Ctrl+Enter"></textarea>
-        <button type="submit">发</button>
-      </form>
-    </section>
-  </template>
-
-  <script src="app.js"></script>
+  <nav id="rail" aria-label="功能"></nav>
+  <main id="views"></main>
+  <div id="offline" hidden>和 AgentHub 的连接断了，正在重连…</div>
+  <div id="toasts" aria-live="polite"></div>
+  <dialog id="dialog"></dialog>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

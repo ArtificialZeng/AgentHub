@@ -72,7 +72,7 @@ const mirror = new Mirror(router);
 const workbench = new Workbench(cfg, router);
 const relay = new Relay(cfg, router, mirror, workbench.rpc);
 startServer(cfg, router, { enabled: false, detail: '' } as any, relay, mirror, workbench.rpc);
-workbench.start();
+workbench.start({ records: false }); // nothing of the person running this ends up in the demo
 mirror.start();
 
 // ---- seed (once) ----

@@ -31,7 +31,8 @@ export class Workbench {
     this.usage = new Usage(router);
     this.register();
   }
-  start() { this.tasks.start(); this.automations.start(); this.usage.start(); }
+  /** `records`: count usage from the agents' own records on this computer (the development hub does not). */
+  start(o = { records: true }) { this.tasks.start(); this.automations.start(); this.usage.start(o.records); }
 
   /** Shell access: always at the computer itself, from a phone only when the owner allowed it, never for agents. */
   private shell(c: CallContext) {
