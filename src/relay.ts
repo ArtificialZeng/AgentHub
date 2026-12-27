@@ -118,6 +118,8 @@ export class Relay {
     bus.on('turnDone', (d: TurnDone) => { if (this.client) this.announce(d.agent, d.threadId, d.finalText, d.ok); });
     bus.on('delta', (d: any) => { if (this.client && this.focused(key(d.agent, d.threadId))) this.deltas.set(d.key, { a: d.agent, th: d.threadId, k: d.key, r: d.role ?? 'agent', x: String(d.text ?? '').slice(-3000) }); });
     bus.on('attention', (a: any) => { if (this.client) this.raiseAttention(a); });
+    // answered somewhere (web page, another phone): the reminder goes away everywhere
+    bus.on('attentionDone', (d: any) => { for (const a of this.attn.values()) if (a.open && a.kind === 'question' && a.a === d.agent && a.x === cut(String(d.text), 600)) { a.open = false; this.qAttn.push(a); } });
     bus.on('wb', (topic: string) => { if (this.client) this.qWb.add(topic); });
     bus.on('wbnotify', (n: any) => { if (n.push) this.notify('hub', String(n.text)); });
     if (this.enabled) this.connect();
@@ -606,9 +608,10 @@ export class Relay {
   raiseAttention(a: { agent: string; threadId?: string; kind?: string; text?: string }) {
     const th = a.threadId ?? '';
     const kind = a.kind ?? 'permission';
+    const x = cut(String(a.text ?? ''), 600);
     // same prompt reported again -> keep one
-    for (const o of this.attn.values()) if (o.open && o.a === a.agent && o.th === th && o.kind === kind && Date.now() - o.ts < 30000) return o;
-    const at: Attention = { id: crypto.randomBytes(6).toString('hex'), a: a.agent, th, kind, x: cut(String(a.text ?? ''), 600), ts: Date.now(), open: true };
+    for (const o of this.attn.values()) if (o.open && o.a === a.agent && o.th === th && o.kind === kind && (kind !== 'question' || o.x === x) && Date.now() - o.ts < 30000) return o;
+    const at: Attention = { id: crypto.randomBytes(6).toString('hex'), a: a.agent, th, kind, x, ts: Date.now(), open: true };
     this.attn.set(at.id, at);
     this.qAttn.push(at);
     return at;

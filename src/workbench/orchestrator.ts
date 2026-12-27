@@ -345,6 +345,7 @@ Write in the language of the task.`;
     const answer = need(p.answer, '回答').slice(0, 4000);
     const waiting = (this.waiters.get(g.id) ?? []).length > 0;
     this.gates.patch(g.id, { answer, done: Date.now() });
+    bus.emit('attentionDone', { agent: g.agent, text: g.q });
     for (const fn of this.waiters.get(g.id) ?? []) fn(g);
     this.waiters.delete(g.id);
     if (g.thread && getThread(g.agent, g.thread)) {

@@ -189,6 +189,12 @@ c.on('connect', async () => {
     const tm = await rpc('terminal.open', {});
     if (tm.ok) { await rpc('terminal.write', { id: tm.r.id, text: 'echo relay-$((6*7))', keys: ['Enter'] }); let scr: any; for (let i = 0; i < 20 && !scr?.r?.text?.includes('relay-42'); i++) scr = await rpc('terminal.read', { id: tm.r.id, have: scr?.r?.v, waitMs: 1000 }); check('workbench: terminal output arrives on the phone', scr?.r?.text?.includes('relay-42')); await rpc('terminal.close', { id: tm.r.id }); }
     else console.log('SKIP  terminal:', tm.error);
+    const open1 = home.r?.gates[0];
+    if (open1) {
+      const an = await rpc('gate.answer', { id: open1.id, answer: open1.options[0] });
+      const closed = await waitEv((e) => e.attn?.some((x: any) => x.kind === 'question' && !x.open && x.x === open1.q));
+      check('workbench: answering a question takes the reminder away on every phone', an.ok && !!closed && !(await rpc('gates')).r.length, an.error ?? '');
+    } else console.log('SKIP  no open question');
     check('workbench: unknown method gives a readable error', /没有这个功能/.test((await rpc('nope')).error));
 
     const stale = await req('hello', {}, { ts: Date.now() - 20 * 60000 }).catch((e) => e);

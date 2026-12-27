@@ -64,5 +64,5 @@ AgentHub 电脑端 · Windows 版 {VERSION}
 
 说明
 ----
-这个 Windows 版是从 Mac 版移植的。请看交付时附带的测试说明，了解哪些部分在 Windows 上实际运行验证过，
-哪些只是按各 agent 在 Windows 上的常见安装方式适配、还没有在真实环境里跑过。
+工作台（派任务、工作区、审阅、自动化、用量）是 1.0 新加的，在 macOS 上开发和测试，还没有在 Windows 上实际跑过；
+终端功能需要 tmux，Windows 上没有。遇到问题请到 https://github.com/ArtificialZeng/AgentHub/issues 反馈。

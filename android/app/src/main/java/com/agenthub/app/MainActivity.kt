@@ -13,7 +13,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        handle(intent)
+        // not again when the system rebuilds the screen (rotation, dark mode): it still holds the intent the app was opened with
+        if (savedInstanceState == null) handle(intent)
         setContent { AgentHubTheme { Root() } }
     }
 
