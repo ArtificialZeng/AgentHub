@@ -53,7 +53,7 @@ agent 之间也能协作：通过 MCP，它们可以读彼此的对话、互相�
 
 ## 开始使用
 
-**电脑**（macOS；Linux 理论上可以，没有测过）需要 [Node.js](https://nodejs.org) 23.6 或更新版本、git，以及至少一个已经登录的 agent。
+**电脑**（macOS；Linux 上自动测试能通过，还没有人日常用过）需要 [Node.js](https://nodejs.org) 23.6 或更新版本、git，以及至少一个已经登录的 agent。
 想用终端就装 `brew install tmux`，想建 PR 就装 `brew install gh`。
 
 ```bash

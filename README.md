@@ -58,7 +58,7 @@ AgentHub finds what is installed by itself.
 
 ## Getting started
 
-**On the computer** (macOS; Linux should work but is untested) you need [Node.js](https://nodejs.org) 23.6 or newer,
+**On the computer** (macOS; on Linux the automated tests pass, but nobody has used it there day to day) you need [Node.js](https://nodejs.org) 23.6 or newer,
 git, and at least one agent that is logged in. `brew install tmux` adds terminals, `brew install gh` adds pull requests.
 
 ```bash
