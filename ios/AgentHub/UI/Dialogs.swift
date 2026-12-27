@@ -92,6 +92,10 @@ struct DialogHost: View {
         case .renameComputer(let s): RenameComputerDialog(session: s)
         case .unpair(let s): UnpairDialog(session: s)
         case .paste: PasteDialog()
+        case .ask(let a): AskDialog(a: a)
+        case .sendTo(let d): SendToDialog(d: d)
+        case .addProject(let f): AddProjectDialog(onAdd: f)
+        case .automation(let a, let f): AutomationDialog(a: a, onSave: f)
         }
     }
 }

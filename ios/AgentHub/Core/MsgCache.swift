@@ -24,6 +24,8 @@ final class MsgCache: @unchecked Sendable {
         let h = SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
         return dir.appendingPathComponent("\(h).json")
     }
+    /** The complete copy of a conversation made by the backup; the plain file only holds its newest messages. */
+    private func archiveFile(_ key: String) -> URL { file(key).deletingPathExtension().appendingPathExtension("all.json") }
     private var indexFile: URL { dir.appendingPathComponent("index.json") }
 
     private func loadIndex() {
@@ -44,8 +46,18 @@ final class MsgCache: @unchecked Sendable {
         if let d = Json.data(index as JObj) { try? d.write(to: indexFile, options: .atomic) }
     }
 
-    private func read(_ key: String) -> [Msg] {
-        guard let d = try? Data(contentsOf: file(key)), let arr = (try? JSONSerialization.jsonObject(with: d)) as? [Any] else { return [] }
+    private func read(_ key: String) -> [Msg] { read(file(key)) }
+    /** Everything there is of a conversation on this phone. */
+    private func readAll(_ key: String) -> [Msg] {
+        let old = read(archiveFile(key)), new = read(key)
+        if old.isEmpty { return new }
+        var byId: [Int64: Msg] = [:]
+        for m in old { byId[m.id] = m }
+        for m in new where m.fullLen == 0 || byId[m.id] == nil { byId[m.id] = m }
+        return Array(byId.values)
+    }
+    private func read(_ url: URL) -> [Msg] {
+        guard let d = try? Data(contentsOf: url), let arr = (try? JSONSerialization.jsonObject(with: d)) as? [Any] else { return [] }
         return arr.compactMap { ($0 as? JObj).map(Msg.from) }
     }
 
@@ -94,9 +106,42 @@ final class MsgCache: @unchecked Sendable {
         }
     }
 
+    /** The page before a message, from the copy on this phone (used while the computer cannot be reached). */
+    func older(_ key: String, before m: Msg, _ n: Int) async -> [Msg] {
+        await withCheckedContinuation { (c: CheckedContinuation<[Msg], Never>) in
+            q.async { c.resume(returning: Array(self.readAll(key).filter { Msg.order($0, m) }.sorted(by: Msg.order).suffix(n))) }
+        }
+    }
+
+    /** Messages containing `text` in the copy on this phone, newest first. */
+    func search(_ text: String, _ n: Int) async -> [(String, Msg)] {
+        await withCheckedContinuation { (c: CheckedContinuation<[(String, Msg)], Never>) in
+            q.async {
+                self.loadIndex()
+                var out: [(String, Msg)] = []
+                for key in self.index.keys { for m in self.readAll(key) where (m.role == "user" || m.role == "agent") && m.text.range(of: text, options: .caseInsensitive) != nil { out.append((key, m)) } }
+                c.resume(returning: Array(out.sorted { $0.1.ts > $1.1.ts }.prefix(n)))
+            }
+        }
+    }
+
+    /** Add to the complete copy of a conversation; returns how many messages it has now. */
+    func archive(_ key: String, _ msgs: [Msg]) async -> Int {
+        await withCheckedContinuation { (c: CheckedContinuation<Int, Never>) in
+            q.async {
+                var byId: [Int64: Msg] = [:]
+                for m in self.read(self.archiveFile(key)) { byId[m.id] = m }
+                for m in msgs where m.id > 0 { byId[m.id] = m }
+                if let d = Json.data(byId.values.sorted(by: Msg.order).map { $0.toJson() }) { try? d.write(to: self.archiveFile(key), options: .atomic) }
+                c.resume(returning: byId.count)
+            }
+        }
+    }
+
     func clearKey(_ key: String) {
         q.async {
             self.loadIndex()
+            try? FileManager.default.removeItem(at: self.archiveFile(key))
             try? FileManager.default.removeItem(at: self.file(key))
             if self.index.removeValue(forKey: key) != nil { self.scheduleIndexSave() }
         }

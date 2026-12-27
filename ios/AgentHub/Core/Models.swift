@@ -95,8 +95,13 @@ struct AgentInfo: Equatable, Identifiable {
     let label: String
     let status: String
     let detail: String
-    static func from(_ o: JObj) -> AgentInfo { AgentInfo(id: o.str("id"), label: o.str("label"), status: o.str("st"), detail: o.str("detail")) }
-    func toJson() -> JObj { ["id": id, "label": label, "st": status, "detail": detail] }
+    /** Can be given a folder to work in, so it can take tasks in a project. */
+    var folder = false
+    static func from(_ o: JObj) -> AgentInfo {
+        agentNames[o.str("id")] = o.str("label")
+        return AgentInfo(id: o.str("id"), label: o.str("label"), status: o.str("st"), detail: o.str("detail"), folder: o.int("folder") == 1)
+    }
+    func toJson() -> JObj { ["id": id, "label": label, "st": status, "detail": detail, "folder": folder ? 1 : 0] }
 }
 
 struct ThreadInfo: Equatable, Identifiable {
@@ -329,6 +334,9 @@ func effortLabel(_ e: String) -> String {
     }
 }
 
+/** Names of agents this app does not know by itself, as the computers call them (any command-line agent can be connected there). Main thread only. */
+var agentNames: [String: String] = [:]
+
 func agentLabel(_ id: String) -> String {
     switch id {
     case "claude": return "Claude"
@@ -337,8 +345,8 @@ func agentLabel(_ id: String) -> String {
     case "deepseek": return "DeepSeek"
     case "muse": return "Muse"
     case "zcode": return "ZCode"
-    case "hub": return "Hub"
-    default: return id.prefix(1).uppercased() + id.dropFirst()
+    case "hub": return "AgentHub"
+    default: return agentNames[id] ?? id.prefix(1).uppercased() + id.dropFirst()
     }
 }
 

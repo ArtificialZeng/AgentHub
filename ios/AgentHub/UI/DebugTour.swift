@@ -172,6 +172,53 @@ enum DebugTour {
         app.close()
         s.applyEvent(["t": "ev", "attn": [["id": "tour1", "a": "claude", "th": "c-app-1", "kind": "permission", "x": "", "ts": nowMs(), "open": false]]])
 
+        // ---- the workbench (the development hub brings a repository, a finished race and a plan that waits)
+        app.tab = 1
+        await wait(20) { s.workbench && !(s.home?.objs("runs") ?? []).isEmpty }
+        await snap("work", hold: true)
+        let runs = s.home?.objs("runs") ?? []
+        if let race = runs.first(where: { $0.str("kind") == "race" }) {
+            app.push(.run(race.str("id")))
+            await snap("work-race", settle: 2.5, hold: true)
+            if let wt = (race.objs("tasks") ?? []).first(where: { !$0.str("wt").isEmpty })?.str("wt") {
+                _ = try? await s.rpc("note.add", ["wt": wt, "file": "src/cart.ts", "line": 16, "side": "new", "code": "", "text": "金额为 0 时也要能下单"])
+                app.push(.tree(wt))
+                await snap("work-review", settle: 3.5, hold: true)
+                app.push(.files(wt, "src"))
+                await snap("work-files", settle: 1.5)
+                app.push(.file(wt, "src/cart.ts"))
+                await snap("work-file", settle: 4)
+            }
+            app.work = []
+        }
+        if let plan = runs.first(where: { $0.str("kind") == "plan" }) {
+            app.push(.run(plan.str("id")))
+            await snap("work-plan", settle: 2.0, hold: true)
+            app.work = []
+        }
+        app.push(.newTask(""))
+        await snap("work-new-task", hold: true)
+        app.replace(.projects)
+        await snap("work-projects", settle: 2.0)
+        app.replace(.autos)
+        await snap("work-schedules", settle: 1.5)
+        app.show(.automation([:]) { _ in })
+        await snap("dialog-schedule")
+        app.dialog = nil
+        app.replace(.usage)
+        await snap("work-usage", settle: 1.5, hold: true)
+        if let t = (try? await s.rpc("terminal.open", ["cmd": "", "title": "演示"])) as? JObj {
+            app.replace(.terminal(t.str("id")))
+            await pause(2)
+            _ = try? await s.rpc("terminal.write", ["id": t.str("id"), "text": "printf '\\e[32m✓ 3 tests passed\\e[0m  \\e[1;34msrc/\\e[0m 终端\\n'", "keys": ["Enter"]])
+            await snap("work-terminal", settle: 3.0, hold: true)
+            _ = try? await s.rpc("terminal.close", ["id": t.str("id")])
+        }
+        app.work = []
+        s.startBackup()
+        await wait(40) { !s.backup.running }
+        print("tour: backup \(s.backup.done) conversations, \(s.backup.messages) messages \(s.backup.error)")
+
         // ---- sub-conversations, search, the other tabs
         app.showSubs("antigravity:a-app-1")
         await snap("sub-conversations")
@@ -182,9 +229,9 @@ enum DebugTour {
         await snap("search", hold: true)
         app.searching = false
         app.searchQuery = ""
-        app.tab = 1
-        await snap("moments")
         app.tab = 2
+        await snap("moments")
+        app.tab = 3
         await pause(1.5)
         await snap("me", hold: true)
         await size(390, 1900)
@@ -209,10 +256,15 @@ enum DebugTour {
         await size(1100, 800)
         if (window?.bounds.width ?? 0) >= 720 {
             await snap("wide-nothing-open", hold: true)
+            app.tab = 1
+            if let race = (s.home?.objs("runs") ?? []).first(where: { $0.str("kind") == "race" }) { app.push(.run(race.str("id"))) }
+            await snap("wide-work", settle: 2.0, hold: true)
+            app.work = []
+            app.tab = 0
             app.open("claude:c-app-1")
             await wait { s.hasMore["claude:c-app-1"] != nil }
             await snap("wide-conversation", hold: true)
-            app.tab = 2
+            app.tab = 3
             await snap("wide-me")
             app.close()
         }

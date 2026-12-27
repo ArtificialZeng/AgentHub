@@ -101,6 +101,17 @@ struct MeScreen: View {
                         Footnote("默认全部同步：电脑在后台把每个 agent 的每个对话完整读进来，手机再把每个对话最新的消息提前取好，点开不用等。" + (s.preloadLeft > 0 ? "手机还在预取 \(s.preloadLeft) 个对话。" : "") + "「立即同步」让这个 agent 马上重新同步一遍；关掉右边的开关后，它的对话不再同步到这台手机。")
                     }
 
+                    if let s {
+                        let b = s.backup
+                        SectionTitle("手机上的备份")
+                        LineRow(label: "已完整备份", value: b.at == 0 && b.messages == 0 ? "还没有" : "\(b.messages) 条消息" + (b.at > 0 ? " · \(ago(b.at))" : ""), color: p.sub)
+                        if b.running { ActionRow(label: "正在备份 \(b.done)/\(b.total) 个对话，点这里暂停") { s.stopBackup() } }
+                        else { ActionRow(label: b.at > 0 ? "把新内容也备份过来" : "把全部对话完整备份到手机") { s.startBackup() } }
+                        if !b.error.isEmpty { Footnote(b.error) }
+                        ToggleRow(label: "自动保持完整备份", on: s.autoBackup) { s.setAutoBackup($0) }
+                        Footnote("每个对话最近的消息总是会存一份。完整备份把全部历史逐条取到手机，电脑关机或没有网络时也能翻看和搜索。数据只存在这台手机里，断开电脑时一起清除。")
+                    }
+
                     SectionTitle("通知")
                     if app.notificationsAllowed == true { LineRow(label: "通知", value: "已开启", color: p.brand) }
                     else {
@@ -128,7 +139,7 @@ struct MeScreen: View {
             }
         }
         .background(p.bg)
-        .task(id: app.tab) { if app.tab == 2 { await app.hub.current?.fetchSyncInfo() } }
+        .task(id: app.tab) { if app.tab == 3 { await app.hub.current?.fetchSyncInfo() } }
     }
 
     private func agentRow(_ a: AgentInfo, _ s: HubSession) -> some View {

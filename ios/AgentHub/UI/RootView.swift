@@ -1,4 +1,4 @@
-// The frame of the app: pairing screen or the three tabs, the open conversation, and what floats above them
+// The frame of the app: pairing screen or the four tabs, the open conversation, and what floats above them
 // (pop-up for something that arrived elsewhere, dialogs, the short "done" messages). Port of ui/Root.kt.
 import SwiftUI
 import UserNotifications
@@ -96,6 +96,8 @@ private struct BannerCard: View {
         .contentShape(Rectangle())
         .onTapGesture {
             app.hub.banner = nil
+            // what the workbench announces is dealt with there
+            if b.key == "hub:notify" && app.hub.session(b.hub)?.workbench == true { app.switchTo(b.hub); app.tab = 1; return }
             app.tab = 0
             app.openOn(b.hub, b.key)
         }
@@ -131,14 +133,15 @@ private struct MainScreen: View {
     }
 }
 
-/** The three tabs. All stay alive, so each comes back exactly where it was left (scroll position, selected chip). */
+/** The four tabs. All stay alive, so each comes back exactly where it was left (scroll position, selected chip). */
 private struct TabContent: View {
     @EnvironmentObject private var app: AppModel
     var body: some View {
         ZStack {
             ChatListScreen().opacity(app.tab == 0 ? 1 : 0).allowsHitTesting(app.tab == 0).accessibilityHidden(app.tab != 0)
-            MomentsScreen().opacity(app.tab == 1 ? 1 : 0).allowsHitTesting(app.tab == 1).accessibilityHidden(app.tab != 1)
-            MeScreen().opacity(app.tab == 2 ? 1 : 0).allowsHitTesting(app.tab == 2).accessibilityHidden(app.tab != 2)
+            WorkScreen().opacity(app.tab == 1 ? 1 : 0).allowsHitTesting(app.tab == 1).accessibilityHidden(app.tab != 1)
+            MomentsScreen().opacity(app.tab == 2 ? 1 : 0).allowsHitTesting(app.tab == 2).accessibilityHidden(app.tab != 2)
+            MeScreen().opacity(app.tab == 3 ? 1 : 0).allowsHitTesting(app.tab == 3).accessibilityHidden(app.tab != 3)
         }
     }
 }
@@ -160,12 +163,16 @@ private struct NarrowLayout: View {
             if let subs = app.subsOf {
                 SubListScreen(parentKey: subs, onBack: { app.subsOf = nil }).id(subs).background(p.bg.ignoresSafeArea()).transition(.move(edge: .trailing)).zIndex(2)
             }
+            ForEach(Array(app.work.enumerated()), id: \.offset) { i, w in
+                WorkPage(work: w, onBack: { app.pop() }).id(w).background(p.bg.ignoresSafeArea()).transition(.move(edge: .trailing)).zIndex(2.1 + Double(i) * 0.01)
+            }
             if let open = app.openKey {
                 ChatScreen(key: open, showBack: true, onBack: { app.close() }).id(open).background(p.bg.ignoresSafeArea()).transition(.move(edge: .trailing)).zIndex(3)
             }
         }
         .animation(.easeOut(duration: 0.22), value: app.openKey)
         .animation(.easeOut(duration: 0.22), value: app.subsOf)
+        .animation(.easeOut(duration: 0.22), value: app.work)
         .animation(.easeOut(duration: 0.15), value: app.searching)
     }
 }
@@ -187,7 +194,9 @@ private struct WideLayout: View {
             Rectangle().fill(p.divider).frame(width: 1).ignoresSafeArea()
             Group {
                 if let open = app.openKey {
-                    ChatScreen(key: open, showBack: false, onBack: { app.close() }).id(open)
+                    ChatScreen(key: open, showBack: !app.work.isEmpty, onBack: { app.close() }).id(open)
+                } else if let w = app.work.last {
+                    WorkPage(work: w, onBack: { app.pop() }).id(w)
                 } else {
                     VStack(spacing: 12) {
                         Image(systemName: "bubble.left.fill").font(.system(size: 48)).foregroundColor(p.faint)
@@ -201,7 +210,11 @@ private struct WideLayout: View {
     }
 }
 
-private let tabs: [(label: String, symbol: String)] = [("对话", "bubble.left.fill"), ("动态", "safari"), ("我", "person.fill")]
+private let tabs: [(label: String, symbol: String)] = [("对话", "bubble.left.fill"), ("工作台", "arrow.triangle.branch"), ("动态", "safari"), ("我", "person.fill")]
+
+/** The number on a tab: unread conversations, or what waits for the human in the workbench. */
+@MainActor
+private func waiting(_ app: AppModel, _ tab: Int) -> Int { tab == 0 ? totalUnread(app) : tab == 1 ? workWaiting(app) : 0 }
 
 @MainActor
 private func totalUnread(_ app: AppModel) -> Int {
@@ -214,15 +227,14 @@ private struct BottomBar: View {
     @Environment(\.palette) private var p
 
     var body: some View {
-        let unread = totalUnread(app)
         VStack(spacing: 0) {
             Hairline()
             HStack(spacing: 0) {
                 ForEach(0..<tabs.count, id: \.self) { i in
-                    let on = app.tab == i
+                    let on = app.tab == i, n = waiting(app, i)
                     VStack(spacing: 2) {
                         Image(systemName: tabs[i].symbol).font(.system(size: 21))
-                            .overlay(alignment: .topTrailing) { if i == 0 && unread > 0 { Badge(n: unread).offset(x: 14, y: -6) } }
+                            .overlay(alignment: .topTrailing) { if n > 0 { Badge(n: n).offset(x: 14, y: -6) } }
                         Text(tabs[i].label).font(.system(size: 11, weight: on ? .semibold : .regular))
                     }
                     .foregroundColor(on ? p.brand : p.sub)
@@ -245,13 +257,12 @@ private struct Rail: View {
     @Environment(\.palette) private var p
 
     var body: some View {
-        let unread = totalUnread(app)
         VStack(spacing: 0) {
             ForEach(0..<tabs.count, id: \.self) { i in
-                let on = app.tab == i
+                let on = app.tab == i, n = waiting(app, i)
                 VStack(spacing: 3) {
                     Image(systemName: tabs[i].symbol).font(.system(size: 23))
-                        .overlay(alignment: .topTrailing) { if i == 0 && unread > 0 { Badge(n: unread).offset(x: 14, y: -6) } }
+                        .overlay(alignment: .topTrailing) { if n > 0 { Badge(n: n).offset(x: 14, y: -6) } }
                     Text(tabs[i].label).font(.system(size: 11, weight: on ? .semibold : .regular))
                 }
                 .foregroundColor(on ? p.brand : p.sub)

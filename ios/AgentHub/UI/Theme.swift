@@ -52,6 +52,11 @@ func agentColor(_ id: String) -> Color {
     case "antigravity": return Color(hex: 0x7C5CFC)
     case "deepseek": return Color(hex: 0x3B6CF6)
     case "muse": return Color(hex: 0xD9488B)
+    case "opencode": return Color(hex: 0x6A4BB5)
+    case "gemini": return Color(hex: 0x1A73E8)
+    case "cursor": return Color(hex: 0x3F3F46)
+    case "qwen": return Color(hex: 0x615CED)
+    case "copilot": return Color(hex: 0x1F6F5C)
     default: return Color(hex: 0x6B7280)
     }
 }
@@ -63,6 +68,10 @@ func agentGlyph(_ id: String) -> String {
     case "antigravity": return "Ag"
     case "deepseek": return "Ds"
     case "muse": return "M"
+    case "opencode": return "Oc"
+    case "gemini": return "Gm"
+    case "cursor": return "Cu"
+    case "qwen": return "Qw"
     default: return id.prefix(1).uppercased()
     }
 }

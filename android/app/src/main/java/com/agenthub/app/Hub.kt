@@ -471,7 +471,7 @@ class HubSession(val id: String, val pairing: Pairing) {
         for (t in incoming) {
             val old = before[t.key] ?: continue
             if (old.rt == t.rt) continue
-            try { db.clearKey(t.key) } catch (e: Exception) {}
+            try { db.clearKey(t.key); backed.remove(t.key) } catch (e: Exception) {}
             cachedHi.remove(t.key); fetched.remove(t.key)
             if (t.key == openKey) messages.update { it + (t.key to it[t.key].orEmpty().filter { m -> m.id < 0 }) }
             else messages.update { it - t.key }
@@ -528,7 +528,7 @@ class HubSession(val id: String, val pairing: Pairing) {
 
     /** A conversation no longer exists on the computer: drop it and what was cached of it. */
     private fun forget(key: String) {
-        try { db.clearKey(key) } catch (e: Exception) {}
+        try { db.clearKey(key); backed.remove(key) } catch (e: Exception) {}
         cachedHi.remove(key); preloadQueue.remove(key)
         messages.update { it - key }
         if ((unread.value[key] ?: 0) > 0) { unread.update { it - key }; saveMap("unread", unread.value) }

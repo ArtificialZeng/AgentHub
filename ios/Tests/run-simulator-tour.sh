@@ -17,7 +17,7 @@ SCRATCH=$(cd "$SCRATCH" && pwd)
 OUT="$SCRATCH/sim-tour"
 cd "$IOS" || exit 1
 xcodebuild -project AgentHub.xcodeproj -scheme AgentHub -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath "$SCRATCH/sim-dd" CODE_SIGNING_ALLOWED=NO build > "$SCRATCH/sim-build.log" 2>&1 \
+  -derivedDataPath "$SCRATCH/sim-dd" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" build > "$SCRATCH/sim-build.log" 2>&1 \
   || { grep -E "error|BUILD" "$SCRATCH/sim-build.log"; exit 1; }
 APP="$SCRATCH/sim-dd/Build/Products/Debug-iphonesimulator/AgentHub.app"
 rm -rf "${OUT:?}" "${SCRATCH:?}/sim-tour-data"

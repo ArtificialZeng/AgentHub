@@ -22,6 +22,7 @@ struct ChatScreen: View {
     @State private var menuFor: Msg?
     @State private var moreVisible = false
     @State private var jumpToNewest = 0
+    @StateObject private var stop = Act()
 
     private struct Row: Identifiable {
         let m: Msg
@@ -122,6 +123,12 @@ struct ChatScreen: View {
         let pinned = (t?.pin ?? 0) > 0
         let parentKey = t.flatMap { th in th.isSub && threads.contains { $0.key == th.parentKey } ? th.parentKey : nil }
         return TopBar(title: title, subtitle: sub, onBack: showBack ? onBack : nil, agent: agent, onTitleTap: t.map { th in { app.show(.fullName(th)) } }) {
+            if t?.running == true && app.hub.current?.workbench == true && agent != "hub" {
+                Button { stop.call(app, "agent.stop", ["agent": agent, "thread": thread], "已发出停止请求") } label: {
+                    Text(stop.busy ? "正在停止" : "停止").font(.system(size: 15, weight: .semibold)).foregroundColor(p.danger).padding(.horizontal, 8).padding(.vertical, 8)
+                }
+                .disabled(stop.busy)
+            }
             if !draft {
                 Menu {
                     Button("转发全部对话") { app.show(.forward(src: key, ids: nil, done: { _ in })) }

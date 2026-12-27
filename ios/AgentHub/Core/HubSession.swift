@@ -16,6 +16,12 @@ enum Disk {
     static func flush() { q.sync {} }
 }
 
+/** What the computer answered when it could not do something; the text is meant for the user. */
+struct RpcError: Error { let message: String }
+
+/** How far the complete copy of all conversations on this phone is. */
+struct Backup: Equatable { var running = false; var done = 0; var total = 0; var messages = 0; var at: Int64 = 0; var error = "" }
+
 @MainActor
 final class HubSession: Identifiable {
     nonisolated let id: String
@@ -53,6 +59,20 @@ final class HubSession: Identifiable {
     /** Conversations whose newest messages are still being fetched in the background. */
     private(set) var preloadLeft = 0 { didSet { if preloadLeft != oldValue { hub.changed() } } }
     private(set) var openKey: String?
+    /** Does AgentHub on that computer have the workbench (projects, tasks, review, terminals…)? */
+    private(set) var workbench = false { didSet { if workbench != oldValue { hub.changed() } } }
+    /** What the workbench tab shows: open questions, tasks, projects, agents. Kept from last time while offline. */
+    private(set) var home: JObj? { didSet { hub.changed() } }
+    /** Goes up whenever the computer says that something of this kind changed ("runs", "worktrees", "terminals"…). */
+    private(set) var wbRev: [String: Int] = [:] { didSet { hub.changed() } }
+    private(set) var backup = Backup() { didSet { hub.changed() } }
+    private(set) var autoBackup = false { didSet { hub.changed() } }
+    private var backupTask: Task<Void, Never>?
+    private var backupResume = false // it was cut off: go on when the computer is back
+    private struct Archived { var until: Int64; var count: Int }
+    private var backed: [String: Archived] = [:] // conversations copied completely, up to this message
+    private var homeTask: Task<Void, Never>?
+    private static let homeTopics: Set<String> = ["runs", "gates", "projects", "agents", "automations", "settings"]
 
     /** Every live event as it arrives (diagnostics and tests). */
     var onEvent: ((JObj) -> Void)?
@@ -105,6 +125,8 @@ final class HubSession: Identifiable {
     private var prefs: Prefs { hub.prefs }
     private func pk(_ name: String) -> String { "\(id).\(name)" }
     private var stateFile: URL { hub.baseDir.appendingPathComponent("state-\(id).json") }
+    private var homeFile: URL { hub.baseDir.appendingPathComponent("home-\(id).json") }
+    private var backedFile: URL { hub.baseDir.appendingPathComponent("backup-\(id).json") }
     private var iconFile: URL { hub.baseDir.appendingPathComponent("icons-\(id).json") }
 
     func start() {
@@ -113,6 +135,10 @@ final class HubSession: Identifiable {
         let r = prefs.object(pk("readTs")); readTs = Dictionary(uniqueKeysWithValues: r.keys.map { ($0, r.long($0)) })
         syncOff = Set(prefs.strings(pk("syncOff")))
         paused = prefs.bool(pk("paused"), false)
+        autoBackup = prefs.bool(pk("autoBackup"), false)
+        if let d = try? Data(contentsOf: homeFile), let o = Json.parse(d) { home = o; workbench = true; learnNames() }
+        if let d = try? Data(contentsOf: backedFile), let o = Json.parse(d) { for k in o.keys { if let e = o.obj(k) { backed[k] = Archived(until: e.long("u"), count: e.int("n")) } } }
+        backup = Backup(done: backed.count, messages: backed.values.reduce(0) { $0 + $1.count }, at: prefs.long(pk("backupAt")))
         loadStateCache()
         cachedHi = cache.maxIds()
         if let d = try? Data(contentsOf: iconFile), let o = Json.parse(d) { setIcons(o) }
@@ -121,6 +147,7 @@ final class HubSession: Identifiable {
 
     /** Stop talking to this computer (the pairing and everything cached stay). */
     func close() {
+        backupTask?.cancel()
         closeClient()
         conn = .off
     }
@@ -133,8 +160,8 @@ final class HubSession: Identifiable {
         cache.clear()
         Disk.flush()
         try? FileManager.default.removeItem(at: stateFile)
-        try? FileManager.default.removeItem(at: iconFile)
-        prefs.remove(["unread", "readTs", "readAllBefore", "syncOff", "paused"].map(pk))
+        for f in [iconFile, homeFile, backedFile] { try? FileManager.default.removeItem(at: f) }
+        prefs.remove(["unread", "readTs", "readAllBefore", "syncOff", "paused", "autoBackup", "backupAt"].map(pk))
     }
 
     /** The app is leaving the foreground: put what is only in memory on disk. */
@@ -244,6 +271,112 @@ final class HubSession: Identifiable {
         return conn == .online
     }
 
+    // ---------------------------------------------------------------- workbench
+    /** Call a workbench method on the computer (see src/workbench/index.ts there). Throws RpcError with a text for the user. */
+    @discardableResult
+    func rpc(_ m: String, _ p: JObj = [:], timeout: TimeInterval = 45) async throws -> Any? {
+        guard await waitOnline(6) else { throw RpcError(message: "未连接到中继，稍后重试") }
+        guard let r = await request("rpc", ["m": m, "p": p], timeout: timeout) else { throw RpcError(message: hubOnline ? "电脑没有及时响应" : "电脑离线") }
+        if r.str("t") != "rpc" {
+            let e = r.str("error")
+            throw RpcError(message: e.hasPrefix("unknown request") ? "电脑上的 AgentHub 版本较旧，升级到 1.0 后才能使用工作台" : e.isBlank ? "电脑没有响应" : e)
+        }
+        guard let o = Json.parse(Data(r.str("x").utf8)) else { throw RpcError(message: "收到的内容不完整") }
+        if !o.bool("ok") { let e = o.str("error"); throw RpcError(message: e.isBlank ? "没有成功" : e) }
+        return o["r"] is NSNull ? nil : o["r"]
+    }
+
+    private func learnNames() { for a in home?.objs("agents") ?? [] { agentNames[a.str("id")] = a.str("label") } }
+
+    func refreshHome(after seconds: Double = 0) {
+        guard workbench else { return }
+        homeTask?.cancel()
+        homeTask = Task {
+            if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+            if Task.isCancelled { return }
+            guard let o = (try? await rpc("home")) as? JObj else { return }
+            home = o
+            learnNames()
+            Disk.writeJson(o, to: homeFile)
+        }
+    }
+
+    // ---------------------------------------------------------------- complete copy of all conversations
+    func setAutoBackup(_ on: Bool) { autoBackup = on; prefs.set(pk("autoBackup"), on); if on { startBackup() } }
+    func stopBackup() { backupResume = false; backupTask?.cancel(); backupTask = nil; backup.running = false }
+
+    private var archivedMessages: Int { backed.values.reduce(0) { $0 + $1.count } }
+
+    /**
+     * Copy every message of every conversation of this computer to the phone. What was copied completely before is only
+     * continued from where it ended, so running it again is quick; when the connection breaks it goes on by itself later.
+     */
+    func startBackup() {
+        if backup.running { return }
+        backupResume = true
+        let todo = threads.filter { $0.hi > (backed[$0.key]?.until ?? 0) }.sorted { !$0.isSub && $1.isSub }
+        backup = Backup(running: true, done: 0, total: todo.count, messages: archivedMessages, at: backup.at)
+        backupTask = Task {
+            var next = 0, done = 0, cutOff = false
+            // a few at a time: most of the time is spent waiting for the answers to travel
+            await withTaskGroup(of: Void.self) { g in
+                for _ in 0..<3 {
+                    g.addTask { @MainActor in
+                        while !Task.isCancelled && !cutOff && next < todo.count {
+                            let t = todo[next]
+                            next += 1
+                            if await self.backupOne(t) {
+                                done += 1
+                                if !Task.isCancelled { self.backup.done = done; self.backup.messages = self.archivedMessages }
+                            } else if self.conn != .online || !self.hubOnline { cutOff = true }
+                        }
+                    }
+                }
+            }
+            if Task.isCancelled { return }
+            if cutOff { backup.running = false; backup.error = "连接断了，恢复后会自动接着备份"; return }
+            backupResume = false
+            prefs.set(pk("backupAt"), nowMs())
+            backup = Backup(running: false, done: backed.count, total: threads.count, messages: archivedMessages, at: nowMs(), error: done < todo.count ? "\(todo.count - done) 个对话没有取完，稍后可以再点一次" : "")
+        }
+    }
+
+    /** One conversation, newest page first, back to where the copy on this phone is already complete. */
+    private func backupOne(_ t: ThreadInfo) async -> Bool {
+        let have = backed[t.key]
+        var got: [Msg] = []
+        var before: Int64 = 0, top: Int64 = 0, fails = 0
+        while !Task.isCancelled {
+            var b: JObj = ["agent": t.agent, "thread": t.threadId, "limit": 100, "copy": 1]
+            if before > 0 { b["before"] = before }
+            guard conn == .online && hubOnline, let r = await request("items", b, timeout: 30), r.str("t") == "items" else {
+                fails += 1
+                if fails >= 3 { return false }
+                try? await Task.sleep(nanoseconds: UInt64(fails) * 2_000_000_000)
+                continue
+            }
+            fails = 0
+            let page = (r.objs("items") ?? []).map(Msg.from)
+            got += page
+            if top == 0 { top = r.long("hi") }
+            guard let first = page.first, r.bool("more") else { break }
+            // history the computer read in later sits below: only stop early when nothing is missing
+            if let have, page.allSatisfy({ $0.id <= have.until }), have.count + got.filter({ $0.id > have.until }).count >= r.int("n") { break }
+            before = first.id
+        }
+        if Task.isCancelled { return false }
+        // long messages travel shortened: fetch the rest of those too
+        for i in got.indices where got[i].fullLen > 0 && got[i].id > (have?.until ?? 0) {
+            guard let r = await request("full", ["itemId": got[i].id], timeout: 60), r.str("t") == "full" else { return false }
+            got[i].text = r.str("x")
+            got[i].fullLen = 0
+        }
+        let count = await cache.archive(t.key, got.filter { $0.fullLen == 0 })
+        backed[t.key] = Archived(until: max(top, have?.until ?? 0), count: count)
+        Disk.writeJson(backed.mapValues { ["u": $0.until, "n": $0.count] as JObj } as JObj, to: backedFile)
+        return true
+    }
+
     /** Ask for the conversation list: everything, or — when we hold a list from this run of the computer's hub — what changed. */
     private func hello(full: Bool = false) {
         var o: JObj = ["name": hub.deviceName, "skip": Array(syncOff), "v": hub.appBuild]
@@ -337,14 +470,14 @@ final class HubSession: Identifiable {
             // our clock differs from the computer's: `offset` is corrected above, so just ask again
             if o.str("code") == "clock" && nowMs() - lastClockRetry > 10_000 { lastClockRetry = nowMs(); hello(full: true) }
             complete(o.str("re"), o)
-        case "full":
+        case "full", "rpc":
             let re = o.str("re"), n = max(o.int("n", 1), 1)
             var parts = fullParts[re] ?? Array(repeating: nil, count: n)
             let i = o.int("i")
             if parts.indices.contains(i) { parts[i] = o.str("x") }
             if parts.allSatisfy({ $0 != nil }) {
                 fullParts[re] = nil
-                complete(re, ["t": "full", "x": parts.compactMap { $0 }.joined()])
+                complete(re, ["t": o.str("t"), "x": parts.compactMap { $0 }.joined()])
             } else { fullParts[re] = parts }
         default: complete(o.str("re"), o)
         }
@@ -379,6 +512,7 @@ final class HubSession: Identifiable {
         for t in incoming {
             guard let old = before[t.key], old.rt != t.rt else { continue }
             cache.clearKey(t.key)
+            backed[t.key] = nil
             cachedHi[t.key] = nil
             fetched.remove(t.key)
             if t.key == openKey { messages[t.key] = (messages[t.key] ?? []).filter { $0.id < 0 } }
@@ -419,6 +553,9 @@ final class HubSession: Identifiable {
         if !ver.isBlank { hubVersion = ver }
         hubOnline = true
         lastSync = nowMs()
+        workbench = first.int("wb") == 1
+        refreshHome()
+        if autoBackup || backupResume { startBackup() }
         if readAllBefore == 0 { readAllBefore = nowMs(); prefs.set(pk("readAllBefore"), readAllBefore) }
         saveStateCache(force: true)
         if let k = openKey { Task { await refreshOpen(k) } }
@@ -431,6 +568,7 @@ final class HubSession: Identifiable {
     /** A conversation no longer exists on the computer: drop it and what was cached of it. */
     private func forget(_ key: String) {
         cache.clearKey(key)
+        backed[key] = nil
         cachedHi[key] = nil
         preloadQueue.remove(key)
         if messages[key] != nil { messages[key] = nil }
@@ -568,6 +706,11 @@ final class HubSession: Identifiable {
             }
             attn = cur
         }
+        let topics = o.strs("wb")
+        if !topics.isEmpty {
+            for t in topics { wbRev[t] = (wbRev[t] ?? 0) + 1 }
+            if topics.contains(where: Self.homeTopics.contains) { refreshHome(after: 0.3) }
+        }
         if let arr = o.objs("deltas") {
             var m = typing
             for d in arr {
@@ -649,6 +792,7 @@ final class HubSession: Identifiable {
             if messages[key] == nil {
                 let cached = await cache.latest(key, 80)
                 if messages[key] == nil { messages[key] = cached }
+                if cached.count == 80 && (conn != .online || !hubOnline) { hasMore[key] = true }
             }
             guard openKey == key else { return }
             sendFocus(key)
@@ -700,8 +844,19 @@ final class HubSession: Identifiable {
     }
 
     func loadOlder(_ key: String) {
-        if loading.contains(key) || hasMore[key] != true || conn != .online { return }
-        guard let min = (messages[key] ?? []).first(where: { $0.id > 0 })?.id else { return }
+        if loading.contains(key) || hasMore[key] != true { return }
+        guard let oldest = (messages[key] ?? []).first(where: { $0.id > 0 }) else { return }
+        let min = oldest.id
+        if conn != .online || !hubOnline { // the computer cannot be asked: go on in the copy on this phone
+            loading.insert(key)
+            Task {
+                let page = await cache.older(key, before: oldest, 60)
+                loading.remove(key)
+                if !page.isEmpty { messages[key] = merge(messages[key] ?? [], page) }
+                hasMore[key] = page.count == 60
+            }
+            return
+        }
         let (agent, thread) = splitKey(key)
         loading.insert(key)
         Task {
@@ -896,7 +1051,9 @@ final class HubSession: Identifiable {
     }
 
     func search(_ q: String) async -> [SearchHit]? {
-        guard let r = await request("search", ["q": q]) else { return nil }
+        guard hubOnline, let r = await request("search", ["q": q]) else {
+            return await cache.search(q, 100).map { let (a, t) = splitKey($0.0); return SearchHit(agent: a, thread: t, msg: $0.1) } // the copy on this phone
+        }
         return (r.objs("items") ?? []).map { SearchHit(agent: $0.str("a"), thread: $0.str("th"), msg: Msg.from($0)) }
     }
 

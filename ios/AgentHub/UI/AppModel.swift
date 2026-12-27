@@ -16,6 +16,10 @@ struct DialogRequest: Identifiable {
         case renameComputer(HubSession)
         case unpair(HubSession)
         case paste
+        case ask(Ask)
+        case sendTo(SendTo)
+        case addProject((String) -> Void)
+        case automation(JObj, (JObj) -> Void)
     }
     let id = UUID()
     let kind: Kind
@@ -35,6 +39,8 @@ final class AppModel: ObservableObject {
     @Published var tab = 0
     @Published private(set) var openKey: String?
     @Published var searching = false
+    /** Pages of the workbench, opened one on top of the other (see WorkView.swift). An open conversation lies above them. */
+    @Published var work: [Work] = []
     /** The agent chip that is selected above the conversation list ("" = all). */
     @Published var filter = ""
     @Published var searchQuery = ""
@@ -83,6 +89,13 @@ final class AppModel: ObservableObject {
         if hub.openOn(hubId, key) { searching = false; subsOf = nil; openKey = key }
     }
     func close() { openKey = nil; hub.closeConversation() }
+    func push(_ w: Work) { if openKey != nil { close() }; work.append(w) }
+    func pop() { if !work.isEmpty { work.removeLast() } }
+    func replace(_ w: Work) { work = work.dropLast() + [w] }
+    /** Ask for one text or, without `hint`, only for a yes. */
+    func ask(_ title: String, note: String = "", hint: String? = nil, initial: String = "", ok: String = "确定", danger: Bool = false, required: Bool = true, _ onOk: @escaping (String) -> Void) {
+        show(.ask(Ask(title: title, note: note, hint: hint, initial: initial, ok: ok, danger: danger, required: required, onOk: onOk)))
+    }
     /** From a conversation (or its row) to the list of its sub-conversations. */
     func showSubs(_ key: String) {
         if openKey != nil { close() }
@@ -93,6 +106,7 @@ final class AppModel: ObservableObject {
     /** Look at another computer's conversations. */
     func switchTo(_ hubId: String) {
         if openKey != nil { close() }
+        work = []
         searching = false
         subsOf = nil
         filter = ""
