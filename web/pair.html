@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentHub · 手机配对</title>
+  <meta name="theme-color" content="#0f1115">
+  <style>
+    :root { color-scheme: dark; --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e7e9ee; --sub:#9aa3b2; --brand:#34c17a; --danger:#ff6b5e; --amber:#ffc56b; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:15px/1.6 -apple-system, "PingFang SC", "Segoe UI", sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 28px 20px 60px; }
+    h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 0 0 10px; color: var(--sub); font-weight: 600; }
+    a { color: var(--brand); }
+    .sub { color: var(--sub); }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-top: 16px; }
+    .row { display:flex; gap: 22px; flex-wrap: wrap; align-items: flex-start; }
+    #qr { width: 260px; height: 260px; background:#fff; border-radius: 10px; padding: 6px; flex: none; }
+    #qr svg { width: 100%; height: 100%; display:block; }
+    ol { margin: 0; padding-left: 20px; } li { margin: 6px 0; }
+    button { font: inherit; border: 1px solid var(--line); background: #222733; color: var(--text); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+    button.primary { background: var(--brand); border-color: var(--brand); color: #06210f; font-weight: 600; }
+    button.danger { color: var(--danger); }
+    button:disabled { opacity: .5; cursor: default; }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background: var(--amber); } .dot.ok { background: var(--brand); }
+    table { width:100%; border-collapse: collapse; } td { padding: 6px 0; border-top: 1px solid var(--line); } td:last-child { text-align:right; color: var(--sub); }
+    input { font: inherit; width: 100%; background:#11141a; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:8px 10px; }
+    .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top: 12px; }
+    #msg { color: var(--amber); min-height: 22px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>手机配对</h1>
+  <div class="sub"><a href="./">返回 AgentHub</a></div>
+
+  <div class="card" id="offCard" hidden>
+    <h2>手机中继还没有开启</h2>
+    <p>开启后，这台电脑会主动连到一个中继服务器，手机 App 也连到同一个中继，两边不需要知道对方的 IP，手机在任何网络下都能用。所有内容在电脑和手机上加密，中继只转发密文。</p>
+    <label class="sub">中继地址（MQTT，默认是公共试用服务器；以后可以换成自己的）</label>
+    <input id="url" spellcheck="false">
+    <div class="actions"><button class="primary" id="enable">开启手机中继</button></div>
+  </div>
+
+  <div class="card" id="onCard" hidden>
+    <div class="row">
+      <div id="qr"></div>
+      <div style="flex:1; min-width: 240px">
+        <h2><span class="dot" id="dot"></span><span id="status"></span></h2>
+        <ol>
+          <li>在手机上安装并打开 AgentHub。</li>
+          <li>点「扫码配对」，扫左边的二维码。</li>
+          <li>配对后手机上会出现这台电脑上所有 agent 的对话。</li>
+        </ol>
+        <p class="sub" style="margin-top:12px">二维码里是配对密钥，拿到它的人能读写你的 agent 对话：不要截图发给别人。</p>
+        <div class="sub">中继：<span id="relayUrl"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="devCard" hidden>
+    <h2>已配对的设备</h2>
+    <table id="devices"></table>
+    <label class="sub" style="display:block;margin-top:14px">这台电脑在手机上显示的名字（手机连了多台电脑时用来区分）</label>
+    <div style="display:flex; gap:10px; margin-top:6px"><input id="hubName" maxlength="40"><button id="rename">改名</button></div>
+    <div class="actions">
+      <button id="rotate" class="danger">更换密钥（所有手机需要重新扫码）</button>
+      <button id="disable">关闭手机中继</button>
+    </div>
+  </div>
+  <div id="msg"></div>
+</main>
+<script src="js/pair.js"></script>
+</body>
+</html>

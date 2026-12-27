@@ -1,0 +1,14 @@
+<!--
+  The app icon: the Android launcher icon (android/app/src/main/res: background colour icon_bg + drawable/ic_launcher_fg.xml,
+  same paths), cropped to the middle 84 of its 108 units so the artwork fills an iOS icon the way it fills the Android one.
+  Converted with sips (PNG without an alpha channel, as iOS app icons must be):
+    sips -s format png AppIcon.svg -o icon.png
+    sips -s format jpeg -s formatOptions best icon.png -o icon.jpg
+    sips -s format png icon.jpg -o AgentHub/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="12 12 84 84">
+  <rect x="0" y="0" width="108" height="108" fill="#0F9D6E"/>
+  <path fill="#FFFFFF" d="M34,30h40a8,8 0,0 1,8 8v26a8,8 0,0 1,-8 8H52l-12,10v-10h-6a8,8 0,0 1,-8 -8V38a8,8 0,0 1,8 -8z"/>
+  <path stroke="#0F9D6E" stroke-width="2.6" stroke-linecap="round" fill="none" d="M54,43L43,58M54,43L65,58M43,58L65,58"/>
+  <path fill="#0F9D6E" d="M54,43m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0M43,58m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0M65,58m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0"/>
+</svg>
