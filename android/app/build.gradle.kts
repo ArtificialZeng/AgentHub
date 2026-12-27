@@ -15,8 +15,8 @@ android {
         applicationId = "com.agenthub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.0"
+        versionCode = 10
+        versionName = "1.0.0"
         // shown under 我 → 关于, so it is always clear which build is on the phone
         buildConfigField("String", "BUILD_TIME", "\"${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))}\"")
     }

@@ -91,6 +91,12 @@ object Nav {
     /** Pairing code (scanned, pasted or opened as a link) waiting for the user's confirmation. */
     var pendingPair by mutableStateOf<String?>(null)
 
+    /** Pages of the workbench, opened one on top of the other (see Work.kt). An open conversation lies above them. */
+    var work by mutableStateOf<List<Work>>(emptyList())
+    fun push(w: Work) { if (openKey != null) close(); work = work + w }
+    fun pop() { work = work.dropLast(1) }
+    fun replace(w: Work) { work = work.dropLast(1) + w }
+
     fun open(key: String) { openKey = key; Hub.open(key) }
     /** Open a conversation that lives on a specific computer (notification, pop-up). */
     fun openOn(hubId: String, key: String) { if (Hub.openOn(hubId, key)) { searching = false; openKey = key } }
@@ -98,7 +104,7 @@ object Nav {
     /** From a conversation (or its row) to the list of its sub-conversations. */
     fun showSubs(key: String) { if (openKey != null) close(); searching = false; tab = 0; subsOf = key }
     /** Look at another computer's conversations. */
-    fun switchTo(hubId: String) { if (openKey != null) close(); searching = false; subsOf = null; filter = ""; listIndex = 0; listOffset = 0; momentsIndex = 0; momentsOffset = 0; Hub.select(hubId) }
+    fun switchTo(hubId: String) { if (openKey != null) close(); work = emptyList(); searching = false; subsOf = null; filter = ""; listIndex = 0; listOffset = 0; momentsIndex = 0; momentsOffset = 0; Hub.select(hubId) }
 }
 
 fun splitKey(key: String): Pair<String, String> { val i = key.indexOf(':'); return key.substring(0, i) to key.substring(i + 1) }
@@ -143,7 +149,7 @@ private fun BannerCard(b: Banner) {
         Modifier.statusBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp).widthIn(max = 560.dp).fillMaxWidth()
             .shadow(10.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).background(if (b.attention) p.amberBg else p.surface)
             .border(0.5.dp, p.divider, RoundedCornerShape(14.dp))
-            .clickable { Hub.banner.value = null; Nav.tab = 0; Nav.openOn(b.hub, b.key) }.padding(12.dp),
+            .clickable { Hub.banner.value = null; if (b.key == "hub:notify" && Hub.home.value != null) { Nav.switchTo(b.hub); Nav.tab = 1 } else { Nav.tab = 0; Nav.openOn(b.hub, b.key) } }.padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (b.attention) Icon(Icons.Filled.Warning, null, tint = p.amber, modifier = Modifier.size(38.dp).padding(6.dp))
@@ -175,9 +181,11 @@ private fun NarrowLayout() {
     val open = Nav.openKey
     // one step back at a time: conversation -> the list / search / feed it was opened from -> (search) -> the tabs
     val subs = Nav.subsOf
-    BackHandler(enabled = open != null || Nav.searching || subs != null) { if (open != null) Nav.close() else if (subs != null) Nav.subsOf = null else { Nav.searching = false; Nav.searchQuery = "" } }
+    val work = Nav.work
+    BackHandler(enabled = open != null || Nav.searching || subs != null || work.isNotEmpty()) { if (open != null) Nav.close() else if (work.isNotEmpty()) Nav.pop() else if (subs != null) Nav.subsOf = null else { Nav.searching = false; Nav.searchQuery = "" } }
     when {
         open != null -> key(open) { ChatScreen(open, showBack = true, onBack = { Nav.close() }) }
+        work.isNotEmpty() -> key(work.size, work.last()) { WorkPage(work.last()) { Nav.pop() } }
         subs != null -> key(subs) { SubListScreen(subs, onBack = { Nav.subsOf = null }) }
         Nav.searching -> SearchScreen(onBack = { Nav.searching = false; Nav.searchQuery = "" })
         else -> Column(Modifier.fillMaxSize()) {
@@ -193,7 +201,8 @@ private fun WideLayout() {
     val p = LocalPalette.current
     val open = Nav.openKey
     val subs = Nav.subsOf
-    BackHandler(enabled = Nav.searching || subs != null) { if (subs != null) Nav.subsOf = null else Nav.searching = false }
+    val work = Nav.work
+    BackHandler(enabled = Nav.searching || subs != null || work.isNotEmpty()) { if (work.isNotEmpty()) { if (open != null) Nav.close() else Nav.pop() } else if (subs != null) Nav.subsOf = null else Nav.searching = false }
     Row(Modifier.fillMaxSize()) {
         Rail()
         Box(Modifier.width(380.dp).fillMaxHeight()) {
@@ -202,7 +211,8 @@ private fun WideLayout() {
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(p.divider))
         Box(Modifier.weight(1f).fillMaxHeight()) {
-            if (open != null) key(open) { ChatScreen(open, showBack = false, onBack = { Nav.close() }) }
+            if (open != null) key(open) { ChatScreen(open, showBack = work.isNotEmpty(), onBack = { Nav.close() }) }
+            else if (work.isNotEmpty()) key(work.size, work.last()) { WorkPage(work.last()) { Nav.pop() } }
             else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(AhIcons.Chats, null, tint = p.faint, modifier = Modifier.size(56.dp))
                 Spacer(Modifier.height(12.dp))
@@ -216,13 +226,14 @@ private fun WideLayout() {
 private fun TabContent(tab: Int) {
     when (tab) {
         0 -> ChatListScreen()
-        1 -> MomentsScreen()
+        1 -> WorkScreen()
+        2 -> MomentsScreen()
         else -> MeScreen()
     }
 }
 
 private data class TabDef(val label: String, val icon: ImageVector)
-private val TABS = listOf(TabDef("对话", AhIcons.Chats), TabDef("动态", AhIcons.Moments), TabDef("我", Icons.Filled.Person))
+private val TABS = listOf(TabDef("对话", AhIcons.Chats), TabDef("工作台", AhIcons.Work), TabDef("动态", AhIcons.Moments), TabDef("我", Icons.Filled.Person))
 
 @Composable
 private fun totalUnread(): Int {
@@ -237,6 +248,7 @@ private fun totalUnread(): Int {
 private fun BottomBar() {
     val p = LocalPalette.current
     val unread = totalUnread()
+    val waiting = workWaiting()
     Column(Modifier.fillMaxWidth().background(p.bar)) {
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(p.divider))
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp)) {
@@ -248,7 +260,8 @@ private fun BottomBar() {
                 ) {
                     Box {
                         Icon(t.icon, t.label, tint = if (on) p.brand else p.sub, modifier = Modifier.size(24.dp))
-                        if (i == 0 && unread > 0) Badge(unread, Modifier.align(Alignment.TopEnd).padding(start = 18.dp))
+                        val n = if (i == 0) unread else if (i == 1) waiting else 0
+                        if (n > 0) Badge(n, Modifier.align(Alignment.TopEnd).padding(start = 18.dp))
                     }
                     Text(t.label, color = if (on) p.brand else p.sub, fontSize = 11.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
                 }
@@ -261,6 +274,7 @@ private fun BottomBar() {
 private fun Rail() {
     val p = LocalPalette.current
     val unread = totalUnread()
+    val waiting = workWaiting()
     Column(Modifier.width(72.dp).fillMaxHeight().background(p.bar).statusBarsPadding().navigationBarsPadding().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         TABS.forEachIndexed { i, t ->
             val on = Nav.tab == i
@@ -270,7 +284,8 @@ private fun Rail() {
             ) {
                 Box {
                     Icon(t.icon, t.label, tint = if (on) p.brand else p.sub, modifier = Modifier.size(26.dp))
-                    if (i == 0 && unread > 0) Badge(unread, Modifier.align(Alignment.TopEnd).padding(start = 20.dp))
+                    val n = if (i == 0) unread else if (i == 1) waiting else 0
+                    if (n > 0) Badge(n, Modifier.align(Alignment.TopEnd).padding(start = 20.dp))
                 }
                 Text(t.label, color = if (on) p.brand else p.sub, fontSize = 11.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
             }

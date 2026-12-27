@@ -99,7 +99,8 @@ data class Pairing(val broker: String, val secret: String, val hubName: String) 
     }
 }
 
-data class AgentInfo(val id: String, val label: String, val status: String, val detail: String)
+/** `folder`: can be given a folder to work in, so it can take tasks in a project. */
+data class AgentInfo(val id: String, val label: String, val status: String, val detail: String, val folder: Boolean = false)
 
 data class ThreadInfo(
     val agent: String, val id: String, val title: String, val alias: String, val owner: String, val status: String,
@@ -234,9 +235,12 @@ fun effortLabel(e: String) = when (e) {
     else -> e
 }
 
+/** Names of agents this app does not know by itself, as the computers call them (any command-line agent can be connected there). */
+val agentNames = java.util.concurrent.ConcurrentHashMap<String, String>()
+
 fun agentLabel(id: String) = when (id) {
-    "claude" -> "Claude"; "codex" -> "Codex"; "antigravity" -> "Antigravity"; "deepseek" -> "DeepSeek"; "muse" -> "Muse"; "zcode" -> "ZCode"; "hub" -> "Hub"
-    else -> id.replaceFirstChar { it.uppercase() }
+    "claude" -> "Claude"; "codex" -> "Codex"; "antigravity" -> "Antigravity"; "deepseek" -> "DeepSeek"; "muse" -> "Muse"; "zcode" -> "ZCode"; "hub" -> "AgentHub"
+    else -> agentNames[id] ?: id.replaceFirstChar { it.uppercase() }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -287,6 +291,30 @@ class MsgDb(ctx: Context, name: String) : SQLiteOpenHelper(ctx, name, null, 2) {
         readableDatabase.rawQuery("select k, max(id) from m group by k", null).use { c -> while (c.moveToNext()) out[c.getString(0)] = c.getLong(1) }
         return out
     }
+
+    /** The page before a message, from the copy on this phone (used while the computer cannot be reached). */
+    fun older(k: String, before: Msg, n: Int): List<Msg> = read("select id, role, text, ts, origin, final, xl from m where k = ? and (ts < ? or (ts = ? and id < ?)) order by ts desc, id desc limit ?", arrayOf(k, before.ts.toString(), before.ts.toString(), before.id.toString(), n.toString())).reversed()
+
+    private fun read(sql: String, args: Array<String>): List<Msg> {
+        val out = ArrayList<Msg>()
+        readableDatabase.rawQuery(sql, args).use { c -> while (c.moveToNext()) out.add(Msg(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3), c.getString(4) ?: "", c.getInt(5) == 1, c.getInt(6))) }
+        return out
+    }
+
+    /** Messages containing `q` in the copy on this phone: (conversation key, message), newest first. */
+    fun search(q: String, n: Int): List<Pair<String, Msg>> {
+        val out = ArrayList<Pair<String, Msg>>()
+        val like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        readableDatabase.rawQuery("select k, id, role, text, ts, origin, final, xl from m where role in ('user', 'agent') and text like ? escape '\\' order by ts desc limit ?", arrayOf(like, n.toString())).use { c ->
+            while (c.moveToNext()) out.add(c.getString(0) to Msg(c.getLong(1), c.getString(2) ?: "", c.getString(3) ?: "", c.getLong(4), c.getString(5) ?: "", c.getInt(6) == 1, c.getInt(7)))
+        }
+        return out
+    }
+
+    fun count(k: String): Long = readableDatabase.rawQuery("select count(*) from m where k = ?", arrayOf(k)).use { c -> if (c.moveToFirst()) c.getLong(0) else 0 }
+    fun count(): Long = readableDatabase.rawQuery("select count(*) from m", null).use { c -> if (c.moveToFirst()) c.getLong(0) else 0 }
+    /** Is there anything shortened in this conversation that the full text is still missing of? */
+    fun shortened(k: String): List<Msg> = read("select id, role, text, ts, origin, final, xl from m where k = ? and xl > 0 order by ts desc limit 500", arrayOf(k))
 
     fun clearKey(k: String) { writableDatabase.execSQL("delete from m where k = ?", arrayOf(k)) }
 

@@ -437,7 +437,7 @@ export class Relay {
     const light = !!m.light; // background preload: the newest messages, cut short
     // Refresh from the agent's own storage, but never keep the phone waiting on it: what is stored is sent now, and
     // whatever the refresh adds reaches the phone as an update ("hi" of the conversation moves).
-    if (!m.before && !light && this.router.get(agent as AgentId)) await Promise.race([this.mirrorEngine.touch(agent as AgentId, thread).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
+    if (!m.before && !light && !m.copy && this.router.get(agent as AgentId)) await Promise.race([this.mirrorEngine.touch(agent as AgentId, thread).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
     const limit = Math.min(Math.max(Number(m.limit) || 40, 1), 100);
     const textMax = light ? LIGHT_TEXT_MAX : ITEM_TEXT_MAX, budget = light ? LIGHT_BUDGET : PAGE_CHAR_BUDGET;
     let items = listItems({ agent, threadId: thread, before: Number(m.before) || undefined, after: Number(m.after) || undefined, limit });

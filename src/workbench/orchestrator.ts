@@ -261,6 +261,7 @@ Write titles and specs in the language of the goal.`;
   async retry(p: { id: string; text?: string; agent?: string }) {
     const t = this.tasks.must(p.id, '任务'); const run = this.runs.must(t.runId, '任务');
     if (t.state === 'running') throw new Error('任务正在进行');
+    if (run.project && t.thread && !(t.wt && this.wts.metas.get(t.wt))) throw new Error('这个任务的工作区已经删除，不能接着做；请新建一个任务');
     if (p.agent && p.agent !== t.agent) { t.agent = this.checkAgent(p.agent, run.project); t.thread = undefined; t.model = t.effort = undefined; }
     this.runs.patch(run.id, { state: 'running', end: undefined });
     if (!t.thread) { this.tasks.patch(t.id, { state: 'pending', error: undefined, tries: t.tries }); this.pump(); return; }

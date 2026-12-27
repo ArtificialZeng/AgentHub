@@ -83,10 +83,15 @@ fun agentColor(id: String): Color = when (id) {
     "antigravity" -> Color(0xFF7C5CFC)
     "deepseek" -> Color(0xFF3B6CF6)
     "muse" -> Color(0xFFD9488B)
+    "opencode" -> Color(0xFF6A4BB5)
+    "gemini" -> Color(0xFF1A73E8)
+    "cursor" -> Color(0xFF3F3F46)
+    "qwen" -> Color(0xFF615CED)
+    "copilot" -> Color(0xFF1F6F5C)
     else -> Color(0xFF6B7280)
 }
 fun agentGlyph(id: String): String = when (id) {
-    "claude" -> "C"; "codex" -> "Cx"; "antigravity" -> "Ag"; "deepseek" -> "Ds"; "muse" -> "M"
+    "claude" -> "C"; "codex" -> "Cx"; "antigravity" -> "Ag"; "deepseek" -> "Ds"; "muse" -> "M"; "opencode" -> "Oc"; "gemini" -> "Gm"; "cursor" -> "Cu"; "qwen" -> "Qw"
     else -> id.take(1).uppercase()
 }
 
@@ -180,6 +185,20 @@ object AhIcons {
             }
             path(fill = SolidColor(Color.Black)) {
                 moveTo(15.5f, 8.5f); lineTo(13.4f, 13.4f); lineTo(8.5f, 15.5f); lineTo(10.6f, 10.6f); close()
+            }
+        }.build()
+    }
+    /** Two branches growing out of one line: work going on side by side. */
+    val Work: ImageVector by lazy {
+        ImageVector.Builder("Work", 24.dp, 24.dp, 24f, 24f).apply {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+                moveTo(6f, 8.2f); verticalLineTo(15.8f)
+                moveTo(18f, 10.2f); curveTo(18f, 14.5f, 12f, 13f, 7.8f, 16.6f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6f, 2.6f); arcToRelative(2.9f, 2.9f, 0f, true, true, 0f, 5.8f); arcToRelative(2.9f, 2.9f, 0f, true, true, 0f, -5.8f); close()
+                moveTo(18f, 4.6f); arcToRelative(2.9f, 2.9f, 0f, true, true, 0f, 5.8f); arcToRelative(2.9f, 2.9f, 0f, true, true, 0f, -5.8f); close()
+                moveTo(6f, 15.6f); arcToRelative(2.9f, 2.9f, 0f, true, true, 0f, 5.8f); arcToRelative(2.9f, 2.9f, 0f, true, true, 0f, -5.8f); close()
             }
         }.build()
     }

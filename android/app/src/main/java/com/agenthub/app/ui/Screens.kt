@@ -214,6 +214,16 @@ fun MeScreen() {
                 Text("默认全部同步：电脑在后台把每个 agent 的每个对话完整读进来，手机再把每个对话最新的消息提前取好，点开不用等。" + (if (preloadLeft > 0) "手机还在预取 $preloadLeft 个对话。" else "") + "「立即同步」让这个 agent 马上重新同步一遍；关掉右边的开关后，它的对话不再同步到这台手机。", color = p.sub, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
             }
 
+            Section("手机上的备份")
+            val bk by Hub.backup.collectAsStateWithLifecycle()
+            val auto by Hub.autoBackup.collectAsStateWithLifecycle()
+            Line("已存到这台手机", "${bk.messages} 条消息" + if (bk.at > 0) " · 完整备份于${ago(bk.at)}" else "", p.sub)
+            if (bk.running) Action("正在备份 ${bk.done}/${bk.total} 个对话，点这里暂停", p.amber) { current?.stopBackup() }
+            else Action(if (bk.at > 0) "把新内容也备份过来" else "把全部对话完整备份到手机") { current?.startBackup() }
+            if (bk.error.isNotBlank()) Text(bk.error, color = p.amber, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp))
+            Toggle("自动保持完整备份", auto) { current?.setAutoBackup(it) }
+            Text("每个对话最近的消息总是会存一份。完整备份把全部历史逐条取到手机，电脑关机或没有网络时也能翻看和搜索。数据只存在这台手机里，断开电脑时一起清除。", color = p.sub, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+
             Section("通知")
             if (!notifOk) Action("允许通知（回复和授权请求会弹窗提醒）") { if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
             else Line("通知", "已开启", p.brand)
@@ -302,7 +312,7 @@ private fun ComputerRow(s: HubSession, current: Boolean, onSelect: () -> Unit, o
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth().background(p.surface)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -314,7 +324,7 @@ private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun Section(title: String) {
+internal fun Section(title: String) {
     val p = LocalPalette.current
     Text(title, color = p.sub, fontSize = 13.sp, modifier = Modifier.padding(start = 18.dp, top = 18.dp, bottom = 6.dp))
 }
@@ -333,7 +343,7 @@ private fun Line(label: String, value: String, valueColor: Color) {
 }
 
 @Composable
-private fun Action(label: String, color: Color = LocalPalette.current.brand, onClick: () -> Unit) {
+internal fun Action(label: String, color: Color = LocalPalette.current.brand, onClick: () -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth().background(p.surface).clickable(onClick = onClick)) {
         Text(label, color = color, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp))

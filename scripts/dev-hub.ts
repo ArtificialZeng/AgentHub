@@ -28,8 +28,8 @@ let n = 0;
 class FakeAgent extends Adapter {
   readonly id: AgentId; readonly label: string; readonly readVia = 'fake'; readonly writeVia = 'fake'; readonly takesFolder: boolean;
   constructor(id: AgentId, label: string) { super(); this.id = id; this.label = label; this.takesFolder = id !== 'antigravity'; }
-  private stopped = new Set<string>();
-  async interrupt(t: string) { if (getThread(this.id, t)?.status !== 'running') return false; this.stopped.add(t); return true; }
+  private turns = new Map<string, (stopped: boolean) => void>();
+  async interrupt(t: string) { const end = this.turns.get(t); end?.(true); return !!end; }
   async start() { this.setStatus('idle'); }
   async options() {
     if (this.id === 'claude') return { models: [{ id: 'fable', label: 'Fable' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'haiku', label: 'Haiku' }], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] };
@@ -53,14 +53,17 @@ class FakeAgent extends Adapter {
     this.setStatus('running');
     setTimeout(() => addItem({ agent: this.id, threadId: id, role: 'reasoning', text: work?.think ?? '用户发来一条消息，我先想一下怎么回答。', ts: Date.now() }), 500);
     setTimeout(() => addItem({ agent: this.id, threadId: id, role: 'tool', text: work?.tool ?? '$ ls -la  (exit 0)\ntotal 8\ndrwxr-xr-x  3 dev  staff   96 README.md', ts: Date.now() }), 900);
-    setTimeout(() => {
-      const cut = this.stopped.delete(id);
+    const finish = (cut: boolean) => {
+      if (this.turns.get(id) !== finish) return;
+      this.turns.delete(id);
       const text = cut ? '（已停止）' : work ? work.run() : `收到（${this.label}${req.model || req.effort ? `，模型 ${req.model || '默认'}，思考 ${req.effort || '默认'}` : ''}）：${req.text.slice(0, 200)}\n\n这是一条**模拟回复**，带一点 \`行内代码\` 和列表：\n- 第一点\n- 第二点\n\n\`\`\`python\nprint("hello from ${this.id}")\n\`\`\``;
       addItem({ agent: this.id, threadId: id, role: 'agent', text, ts: Date.now(), final: true });
       upsertThread({ agent: this.id, id, title: '', owner: getThread(this.id, id)?.owner ?? 'hub', status: 'idle', updatedAt: Date.now() });
       this.setStatus('idle');
       this.turnDone({ threadId: id, finalText: text, ok: !cut });
-    }, work?.ms ?? 1800);
+    };
+    this.turns.set(id, finish);
+    setTimeout(() => finish(false), work?.ms ?? (/^slow|^慢慢来/.test(req.text) ? 20000 : 1800)); // "slow …": time to try the stop button
     return { threadId: id };
   }
 }

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,7 +52,14 @@ data class ForwardTarget(val hub: String, val agent: String, val thread: String)
 /** Pop-up shown inside the app when something arrives for a conversation that is not on screen. */
 data class Banner(val hub: String, val key: String, val title: String, val text: String, val attention: Boolean, val at: Long)
 
+/** How far the complete copy of all conversations on this phone is. */
+data class Backup(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val messages: Long = 0, val at: Long = 0, val error: String = "")
+/** What the computer answered when it could not do something; the text is meant for the user. */
+class RpcError(message: String) : Exception(message)
+
 private const val TAG = "AgentHub"
+
+private val HOME_TOPICS = setOf("runs", "gates", "projects", "agents", "automations", "settings")
 
 /**
  * One paired computer: its own relay connection, its own conversations. Talks to AgentHub on that computer through the
@@ -93,6 +101,18 @@ class HubSession(val id: String, val pairing: Pairing) {
     val syncReport = MutableStateFlow<List<SyncLine>>(emptyList())
     /** Conversations whose newest messages are still being fetched in the background. */
     val preloadLeft = MutableStateFlow(0)
+    /** Does AgentHub on that computer have the workbench (projects, tasks, review, terminals…)? */
+    val workbench = MutableStateFlow(false)
+    /** What the workbench tab shows: open questions, tasks, projects, agents. Kept from last time while offline. */
+    val home = MutableStateFlow<JSONObject?>(null)
+    /** Goes up whenever the computer says that something of this kind changed ("runs", "worktrees", "terminals"…). */
+    val wbRev = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val backup = MutableStateFlow(Backup())
+    val autoBackup = MutableStateFlow(false)
+    private var backupJob: Job? = null
+    private var backupResume = false // it was cut off: go on when the computer is back
+    private val backed = HashMap<String, Long>() // conversations copied completely, up to this message
+    private var homeJob: Job? = null
     // Which version of the conversation list we hold (from the last complete reply of this run of the computer's hub):
     // on reconnect only what changed since is asked for.
     private var epoch = 0L
@@ -128,6 +148,8 @@ class HubSession(val id: String, val pairing: Pairing) {
     private fun pk(name: String) = "$id.$name"
     private fun stateFile() = File(app.filesDir, "state-$id.json")
     private fun iconFile() = File(app.filesDir, "icons-$id.json")
+    private fun homeFile() = File(app.filesDir, "home-$id.json")
+    private fun backedFile() = File(app.filesDir, "backup-$id.json")
 
     private fun <T> loadMap(name: String, conv: (Long) -> T): Map<String, T> = try {
         val o = JSONObject(prefs.getString(pk(name), "{}") ?: "{}")
@@ -141,6 +163,10 @@ class HubSession(val id: String, val pairing: Pairing) {
         readTs.value = loadMap("readTs") { it }
         syncOff.value = try { JSONArray(prefs.getString(pk("syncOff"), "[]")).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } } catch (e: Exception) { emptySet() }
         paused.value = prefs.getBoolean(pk("paused"), false)
+        autoBackup.value = prefs.getBoolean(pk("autoBackup"), false)
+        try { if (homeFile().exists()) { home.value = JSONObject(homeFile().readText()); workbench.value = true; learnNames() } } catch (e: Exception) {}
+        try { if (backedFile().exists()) { val o = JSONObject(backedFile().readText()); for (k in o.keys()) backed[k] = o.getLong(k) } } catch (e: Exception) {}
+        backup.value = Backup(done = backed.size, messages = try { db.count() } catch (e: Exception) { 0 }, at = prefs.getLong(pk("backupAt"), 0))
         loadStateCache()
         try { cachedHi.putAll(db.maxIds()) } catch (e: Exception) { Log.w(TAG, "cache unreadable", e) }
         try { if (iconFile().exists()) setIcons(JSONObject(iconFile().readText())) } catch (e: Exception) {}
@@ -151,14 +177,14 @@ class HubSession(val id: String, val pairing: Pairing) {
     suspend fun shutdown(forget: Boolean) {
         if (forget) { publish("bye", JSONObject()); delay(300) }
         generation++
-        connectJob?.cancel()
+        connectJob?.cancel(); backupJob?.cancel()
         closeClient()
         conn.value = Conn.OFF
         if (forget) {
             db.clear(); db.close()
             app.deleteDatabase("cache-$id.db")
-            stateFile().delete(); iconFile().delete()
-            prefs.edit().remove(pk("unread")).remove(pk("readTs")).remove(pk("readAllBefore")).remove(pk("syncOff")).remove(pk("paused")).apply()
+            stateFile().delete(); iconFile().delete(); homeFile().delete(); backedFile().delete()
+            prefs.edit().remove(pk("unread")).remove(pk("readTs")).remove(pk("readAllBefore")).remove(pk("syncOff")).remove(pk("paused")).remove(pk("autoBackup")).remove(pk("backupAt")).apply()
         }
     }
 
@@ -241,6 +267,94 @@ class HubSession(val id: String, val pairing: Pairing) {
         pending[id] = d
         if (!publish(t, body, id)) { pending.remove(id); return null }
         return try { withTimeoutOrNull(timeoutMs) { d.await() } } finally { pending.remove(id) }
+    }
+
+    // ---------------------------------------------------------------- workbench
+    /** Call a workbench method on the computer (see src/workbench/index.ts there). Throws RpcError with a text for the user. */
+    suspend fun rpc(m: String, p: JSONObject = JSONObject(), timeoutMs: Long = 45000): Any? {
+        if (conn.value != Conn.ONLINE) throw RpcError("未连接到中继，稍后重试")
+        val r = request("rpc", JSONObject().put("m", m).put("p", p), timeoutMs) ?: throw RpcError(if (hubOnline.value) "电脑没有及时响应" else "电脑离线")
+        if (r.optString("t") != "rpc") throw RpcError(if (r.optString("error").startsWith("unknown request")) "电脑上的 AgentHub 版本较旧，升级到 1.0 后才能使用工作台" else r.optString("error").ifBlank { "电脑没有响应" })
+        val o = JSONObject(r.optString("x"))
+        if (!o.optBoolean("ok")) throw RpcError(o.optString("error").ifBlank { "没有成功" })
+        return o.opt("r").takeIf { it != JSONObject.NULL }
+    }
+
+    private fun learnNames() {
+        val a = home.value?.optJSONArray("agents") ?: return
+        for (i in 0 until a.length()) { val o = a.getJSONObject(i); agentNames[o.optString("id")] = o.optString("label") }
+    }
+
+    fun refreshHome(waitMs: Long = 0) {
+        if (!workbench.value) return
+        homeJob?.cancel()
+        homeJob = scope.launch {
+            delay(waitMs)
+            val o = try { rpc("home") as? JSONObject } catch (e: RpcError) { null } ?: return@launch
+            home.value = o; learnNames()
+            try { homeFile().writeText(o.toString()) } catch (e: Exception) {}
+        }
+    }
+
+    // ---------------------------------------------------------------- complete copy of all conversations
+    fun setAutoBackup(on: Boolean) { autoBackup.value = on; prefs.edit().putBoolean(pk("autoBackup"), on).apply(); if (on) startBackup() }
+    fun stopBackup() { backupResume = false; backupJob?.cancel(); backup.update { it.copy(running = false) } }
+
+    /**
+     * Copy every message of every conversation of this computer to the phone. What was copied completely before is only
+     * continued from where it ended, so running it again is quick; when the connection breaks it goes on by itself later.
+     */
+    fun startBackup() {
+        if (backupJob?.isActive == true) return
+        backupResume = true
+        backupJob = scope.launch {
+            val todo = threads.value.filter { it.hi > (backed[it.key] ?: 0L) }.sortedBy { it.isSub }
+            var done = 0; var next = 0; var cutOff = false
+            backup.value = Backup(running = true, done = 0, total = todo.size, messages = db.count(), at = backup.value.at)
+            // a few at a time: most of the time is spent waiting for the answers to travel
+            (0 until 3).map { launch {
+                while (isActive && !cutOff) {
+                    val t = todo.getOrNull(next++) ?: break
+                    if (!backupOne(t)) { if (conn.value != Conn.ONLINE || !hubOnline.value) cutOff = true; continue }
+                    done++
+                    backup.update { it.copy(done = done, messages = db.count()) }
+                }
+            } }.joinAll()
+            if (cutOff) { backup.update { it.copy(running = false, error = "连接断了，恢复后会自动接着备份") }; return@launch }
+            backupResume = false
+            prefs.edit().putLong(pk("backupAt"), now()).apply()
+            backup.value = Backup(running = false, done = backed.size, total = threads.value.size, messages = db.count(), at = now(), error = if (done < todo.size) "${todo.size - done} 个对话没有取完，稍后可以再点一次" else "")
+        }
+    }
+
+    /** One conversation, newest page first, back to where the copy on this phone is already complete. */
+    private suspend fun backupOne(t: ThreadInfo): Boolean {
+        val until = backed[t.key] ?: 0L
+        var before = 0L; var top = 0L; var fails = 0
+        while (true) {
+            val b = JSONObject().put("agent", t.agent).put("thread", t.id).put("limit", 100).put("copy", 1)
+            if (before > 0) b.put("before", before)
+            val r = if (conn.value == Conn.ONLINE && hubOnline.value) request("items", b, 30000) else null
+            if (r == null || r.optString("t") != "items") { if (++fails >= 3) return false; delay(2000L * fails); continue }
+            fails = 0
+            val arr = r.optJSONArray("items") ?: JSONArray()
+            val page = (0 until arr.length()).map { Msg.from(arr.getJSONObject(it)) }
+            db.putIfAbsent(t.key, page)
+            if (top == 0L) top = r.optLong("hi")
+            if (page.isEmpty() || !r.optBoolean("more")) break
+            // history the computer read in later sits below: only stop early when nothing is missing
+            if (page.all { it.id <= until } && db.count(t.key) >= r.optLong("n")) break
+            before = page.first().id
+        }
+        // long messages travel shortened: fetch the rest of those too
+        for (m in db.shortened(t.key)) {
+            val r = request("full", JSONObject().put("itemId", m.id), 60000)
+            if (r?.optString("t") != "full") return false
+            db.put(t.key, listOf(m.copy(text = r.optString("x"), fullLen = 0)))
+        }
+        backed[t.key] = maxOf(top, until)
+        try { backedFile().writeText(JSONObject(backed as Map<*, *>).toString()) } catch (e: Exception) {}
+        return true
     }
 
     /** Ask for the conversation list: everything, or — when we hold a list from this run of the computer's hub — what changed. */
@@ -326,11 +440,11 @@ class HubSession(val id: String, val pairing: Pairing) {
                 if (o.optString("code") == "clock" && now() - lastClockRetry > 10_000) { lastClockRetry = now(); hello(full = true) }
                 pending[o.optString("re")]?.complete(o)
             }
-            "full" -> {
+            "full", "rpc" -> {
                 val re = o.optString("re"); val n = o.optInt("n", 1)
                 val parts = fullParts.getOrPut(re) { arrayOfNulls(n) }
                 val i = o.optInt("i"); if (i in parts.indices) parts[i] = o.optString("x")
-                if (parts.all { it != null }) { fullParts.remove(re); pending[re]?.complete(JSONObject().put("t", "full").put("x", parts.joinToString(""))) }
+                if (parts.all { it != null }) { fullParts.remove(re); pending[re]?.complete(JSONObject().put("t", o.optString("t")).put("x", parts.joinToString(""))) }
             }
             else -> pending[o.optString("re")]?.complete(o)
         }
@@ -340,7 +454,7 @@ class HubSession(val id: String, val pairing: Pairing) {
 
     private fun parseAgents(arr: JSONArray?): List<AgentInfo> {
         if (arr == null) return agents.value
-        return (0 until arr.length()).map { arr.getJSONObject(it) }.map { AgentInfo(it.optString("id"), it.optString("label"), it.optString("st"), it.optString("detail")) }
+        return (0 until arr.length()).map { arr.getJSONObject(it) }.map { AgentInfo(it.optString("id"), it.optString("label"), it.optString("st"), it.optString("detail"), it.optInt("folder") == 1) }.also { l -> for (a in l) agentNames[a.id] = a.label }
     }
 
     /** Pinned conversations first, then by latest activity. */
@@ -400,6 +514,9 @@ class HubSession(val id: String, val pairing: Pairing) {
         first.optString("ver").takeIf { it.isNotBlank() }?.let { hubVersion.value = it }
         hubOnline.value = true
         lastSync.value = now()
+        workbench.value = first.optInt("wb") == 1
+        refreshHome()
+        if (autoBackup.value || backupResume) startBackup()
         if (readAllBefore.value == 0L) { readAllBefore.value = now(); prefs.edit().putLong(pk("readAllBefore"), readAllBefore.value).apply() }
         saveStateCache(true)
         openKey?.let { k -> scope.launch { refreshOpen(k) } }
@@ -533,6 +650,11 @@ class HubSession(val id: String, val pairing: Pairing) {
             }
             attn.value = cur
         }
+        o.optJSONArray("wb")?.let { arr ->
+            val topics = (0 until arr.length()).map { arr.getString(it) }
+            wbRev.update { m -> m + topics.map { it to (m[it] ?: 0) + 1 } }
+            if (topics.any { it in HOME_TOPICS }) refreshHome(300)
+        }
         o.optJSONArray("deltas")?.let { arr ->
             val m = HashMap(typing.value)
             for (i in 0 until arr.length()) { val d = arr.getJSONObject(i); val k = "${d.optString("a")}:${d.optString("th")}"; m[k] = d.optString("x"); typingAt[k] = now() }
@@ -602,6 +724,7 @@ class HubSession(val id: String, val pairing: Pairing) {
             if (!messages.value.containsKey(key)) {
                 val cached = db.latest(key, 80)
                 messages.update { it + (key to cached) }
+                if (cached.size == 80 && (conn.value != Conn.ONLINE || !hubOnline.value)) hasMore.update { it + (key to true) }
             }
             sendFocus(key)
             refreshOpen(key)
@@ -651,9 +774,16 @@ class HubSession(val id: String, val pairing: Pairing) {
 
     fun loadOlder(key: String) {
         scope.launch {
-            if (key in loading.value || hasMore.value[key] != true || conn.value != Conn.ONLINE) return@launch
+            if (key in loading.value || hasMore.value[key] != true) return@launch
             val (agent, thread) = split(key)
-            val min = messages.value[key].orEmpty().firstOrNull { it.id > 0 }?.id ?: return@launch
+            val oldest = messages.value[key].orEmpty().firstOrNull { it.id > 0 } ?: return@launch
+            val min = oldest.id
+            if (conn.value != Conn.ONLINE || !hubOnline.value) { // the computer cannot be asked: go on in the copy on this phone
+                val page = db.older(key, oldest, 60)
+                if (page.isNotEmpty()) messages.update { cur -> cur + (key to merge(cur[key].orEmpty(), page)) }
+                hasMore.update { it + (key to (page.size == 60)) }
+                return@launch
+            }
             loading.update { it + key }
             val r = request("items", JSONObject().put("agent", agent).put("thread", thread).put("before", min).put("limit", 40))
             loading.update { it - key }
@@ -815,7 +945,8 @@ class HubSession(val id: String, val pairing: Pairing) {
     }
 
     suspend fun search(q: String): List<SearchHit>? {
-        val r = request("search", JSONObject().put("q", q)) ?: return null
+        val r = (if (hubOnline.value) request("search", JSONObject().put("q", q)) else null)
+            ?: return db.search(q, 100).map { (k, m) -> val (a, t) = split(k); SearchHit(a, t, m) } // the copy on this phone
         val arr = r.optJSONArray("items") ?: return emptyList()
         return (0 until arr.length()).map { arr.getJSONObject(it) }.map { SearchHit(it.optString("a"), it.optString("th"), Msg.from(it)) }
     }
@@ -910,6 +1041,14 @@ object Hub {
     val hubVersion = cur("") { it.hubVersion }
     val syncReport = cur(emptyList<SyncLine>()) { it.syncReport }
     val preloadLeft = cur(0) { it.preloadLeft }
+    val workbench = cur(false) { it.workbench }
+    val home = cur<JSONObject?>(null) { it.home }
+    val wbRev = cur(emptyMap<String, Int>()) { it.wbRev }
+    val backup = cur(Backup()) { it.backup }
+    val autoBackup = cur(false) { it.autoBackup }
+    /** A workbench method of the selected computer. Throws RpcError. */
+    suspend fun rpc(m: String, p: JSONObject = JSONObject(), timeoutMs: Long = 45000): Any? = withContext(single) { (current.value ?: throw RpcError("还没有配对电脑")).rpc(m, p, timeoutMs) }
+    fun refreshHome() { scope.launch { current.value?.refreshHome() } }
     fun refreshSyncInfo() { scope.launch { current.value?.fetchSyncInfo() } }
 
     val showTools = MutableStateFlow(true)

@@ -159,6 +159,12 @@ fun ChatScreen(key: String, showBack: Boolean, onBack: () -> Unit) {
             }
             val subCount = remember(threads, key) { SubTree(threads).count(key) }
             TopBar(title, sub, onBack = if (showBack) onBack else null, agent = agent, caret = false, onTitleClick = if (t != null) ({ fullNameOpen = true }) else null) {
+                val wb by Hub.workbench.collectAsStateWithLifecycle()
+                if (t?.running == true && wb && agent != "hub") {
+                    val run = rememberAct()
+                    Text(if (run.busy) "正在停止" else "停止", color = p.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !run.busy) { run("agent.stop", "已发出停止请求", "agent" to agent, "thread" to thread) }.padding(horizontal = 10.dp, vertical = 8.dp))
+                }
                 if (!draft) Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "更多", tint = p.text) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
