@@ -41,7 +41,7 @@ const REPORT: Record<string, string> = {
 };
 
 export function act(agent: string, text: string, cwd?: string): { think: string; tool: string; ms: number; run: () => string } | undefined {
-  if (text.startsWith('You are the planner')) return { think: '先看一下仓库结构，再决定怎么拆。', tool: '⚙ Read src/cart.ts', ms: 1500, run: () => '```json\n' + JSON.stringify({ tasks: [
+  if (text.startsWith('You are the planner')) return { think: '先看一下仓库结构，再决定怎么拆。', tool: '⚙ Read src/cart.ts', ms: 1500, run: () => '看过 cart.ts 和 api.ts，建议拆成 4 步：先定数据结构，再接结算页和文档，最后一起回归。\n\n```json\n' + JSON.stringify({ tasks: [
     { id: 'a', title: '优惠码数据结构与接口', spec: '在 src/coupon.ts 里定义优惠码类型和校验函数，并写单元测试。', agent: 'claude', deps: [] },
     { id: 'b', title: '结算页接入优惠码', spec: '在 src/cart.ts 的 checkout() 里使用优惠码，金额不能小于 0。', agent: 'codex', deps: ['a'] },
     { id: 'c', title: '补充文档', spec: '在 README.md 里说明优惠码的用法。', agent: 'opencode', deps: ['a'] },

@@ -32,8 +32,13 @@ with zipfile.ZipFile(node_zip) as z:
 # 2. the hub
 app = os.path.join(out_dir, 'app')
 skip = shutil.ignore_patterns('.DS_Store', '.bin', '*.map', 'native')  # native/ = the macOS helper for Muse
-for d in ('src', 'web', 'assets', 'node_modules'):
-    shutil.copytree(os.path.join(ROOT, d), os.path.join(app, d), ignore=skip, symlinks=False)
+for d in ('src', 'web', 'assets'):
+    if os.path.isdir(os.path.join(ROOT, d)): shutil.copytree(os.path.join(ROOT, d), os.path.join(app, d), ignore=skip, symlinks=False)
+# only what the hub runs with, not the tools it is developed with
+for path, info in json.load(open(os.path.join(ROOT, 'package-lock.json')))['packages'].items():
+    if path.startswith('node_modules/') and not info.get('dev') and '/node_modules/' not in path and os.path.isdir(os.path.join(ROOT, path)):
+        shutil.copytree(os.path.join(ROOT, path), os.path.join(app, path), ignore=skip, symlinks=False)
+for fn in ('LICENSE', 'THIRD_PARTY_NOTICES.md'): shutil.copy(os.path.join(ROOT, fn), out_dir)
 os.makedirs(os.path.join(app, 'scripts'))
 shutil.copy(os.path.join(ROOT, 'scripts', 'win-setup.ts'), os.path.join(app, 'scripts'))
 shutil.copy(os.path.join(ROOT, 'package.json'), app)
